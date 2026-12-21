@@ -1,9 +1,13 @@
 # International metro lines
 
-Builds a GeoJSON of subway, light rail and tram routes from OpenStreetMap.
+Builds a GeoJSON of subway, light rail, tram and commuter rail routes from OpenStreetMap.
+
+Commuter rail is a `route=train` with `passenger=suburban`, `service=commuter` or `service=urban`,
+or any `network:metro`; which of these mappers use varies by country, and where none are used
+(e.g. much of Japan) commuter lines are missing.
 
 Each route is only produced in one direction to avoid duplication.
-Each feature has a `color` and an `offset`, where `offset` is for interline spacing,
+Each feature has a `color`, a `kind` (`metro` or `commuter`) and an `offset`, where `offset` is for interline spacing,
 i.e., two interlined colors get -0.5 and +0.5 offsets; while 5 get -2, -1, 0, +1, +2 offsets.
 
 ```

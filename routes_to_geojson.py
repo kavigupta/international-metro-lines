@@ -9,8 +9,8 @@ TRACK_ROLES = ("", "forward", "backward")
 def routes_to_geojson(relations):
     """
     Takes the elements of an Overpass `out geom` response for route relations, and returns a GeoJSON
-    FeatureCollection of lines with a `color` and an `offset`, which is how many line widths to shift
-    a line so that colors sharing a track sit side by side.
+    FeatureCollection of lines with a `color`, a `kind` ("metro" or "commuter") and an `offset`, which is
+    how many line widths to shift a line so that colors sharing a track sit side by side.
     """
     masters = {
         m["ref"]: r["id"]
@@ -71,12 +71,16 @@ def endpoints(line):
     return Point(line.geoms[0].coords[0]), Point(line.geoms[-1].coords[-1])
 
 
+def kind(relation):
+    return "commuter" if relation["tags"]["route"] == "train" else "metro"
+
+
 def colors_on_tracks(relations):
     colors_by_way = defaultdict(set)
     coords_by_way = {}
     for r in relations:
         for way, coords in tracks(r):
-            colors_by_way[way].add(r["tags"]["colour"].lower())
+            colors_by_way[way].add((r["tags"]["colour"].lower(), kind(r)))
             # consistent direction, so the same offset puts a color on the same side of adjacent ways
             coords_by_way[way] = coords if coords[0] <= coords[-1] else coords[::-1]
     return colors_by_way, coords_by_way
@@ -87,16 +91,16 @@ def features(colors_by_way, coords_by_way):
     lines = defaultdict(list)
     for way, colors in colors_by_way.items():
         colors = sorted(colors)
-        for i, color in enumerate(colors):
-            lines[color, i - (len(colors) - 1) / 2].append(LineString(coords_by_way[way]))
+        for i, (color, line_kind) in enumerate(colors):
+            lines[color, line_kind, i - (len(colors) - 1) / 2].append(LineString(coords_by_way[way]))
     result = []
-    for (color, offset), parts in lines.items():
+    for (color, line_kind, offset), parts in lines.items():
         merged = shapely.line_merge(MultiLineString(parts), directed=True)
         for line in getattr(merged, "geoms", [merged]):
             result.append(
                 {
                     "type": "Feature",
-                    "properties": {"color": color, "offset": offset},
+                    "properties": {"color": color, "kind": line_kind, "offset": offset},
                     "geometry": {"type": "LineString", "coordinates": [list(c) for c in line.coords]},
                 }
             )
