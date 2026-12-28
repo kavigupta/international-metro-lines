@@ -1,0 +1,97 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Transit lines preview</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="maplibre-gl.css">
+<script src="maplibre-gl.js"></script>
+<script src="pmtiles.js"></script>
+<style>
+html, body, #map { margin: 0; height: 100%; }
+#controls { position: absolute; top: 10px; left: 10px; z-index: 1; font: 14px sans-serif; background: #fff; padding: 4px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<div id="controls">
+<select id="tiles">
+    <option value="metro">Metro only, as on the site now</option>
+    <option value="commuter">Metro + commuter</option>
+    <option value="regional">Metro + commuter + regional</option>
+</select>
+<label><input type="checkbox" id="dashed"> Dashes instead of side by side</label>
+</div>
+<div id="map"></div>
+<script>
+const protocol = new pmtiles.Protocol()
+maplibregl.addProtocol('pmtiles', protocol.tile)
+// new URL would escape the {fontstack} and {range} placeholders
+const abs = url => new URL(url, location.href).href.replace(/%7B/g, '{').replace(/%7D/g, '}')
+fetch('style.json').then(r => r.json()).then(style => {
+    style.glyphs = abs(style.glyphs)
+    style.sprite = style.sprite.map(s => ({ ...s, url: abs(s.url) }))
+    const select = document.getElementById('tiles')
+    const params = new URLSearchParams(location.search)
+    select.value = params.get('tiles') ?? 'regional'
+    if (!select.value) select.value = 'regional'
+    const dashed = document.getElementById('dashed')
+    dashed.checked = params.get('dashed') === '1'
+    const dashLength = 4
+    const maxLines = 18
+    // dasharray can't come from feature properties, so line i of n gets its own layer
+    const dashedLayers = layer => {
+        const unshifted = { ...layer, paint: { ...layer.paint, 'line-offset': 0 } }
+        if (layer.id === 'transit-lines-casing') return [unshifted]
+        if (layer.id !== 'transit-lines') return [layer]
+        const result = [
+            { ...unshifted, paint: { ...unshifted.paint, 'line-opacity': 0 } },
+            { ...unshifted, id: 'transit-lines-single', filter: ['<=', ['get', 'n'], 1] },
+        ]
+        for (let n = 2; n <= maxLines; n++) {
+            for (let i = 0; i < n; i++) {
+                result.push({
+                    ...unshifted,
+                    id: `transit-lines-${n}-${i}`,
+                    filter: ['all', ['==', ['get', 'n'], n], ['==', ['get', 'i'], i]],
+                    layout: { ...unshifted.layout, 'line-cap': 'butt' },
+                    paint: { ...unshifted.paint, 'line-dasharray': [0, i * dashLength, dashLength, (n - 1 - i) * dashLength] },
+                })
+            }
+        }
+        return result
+    }
+    const withTiles = name => ({
+        ...style,
+        sources: { ...style.sources, transit: { ...style.sources.transit, url: `pmtiles://${abs(`map/${name}.pmtiles`)}` } },
+        layers: dashed.checked ? style.layers.flatMap(dashedLayers) : style.layers,
+    })
+    // as map-style.ts does: only the ranges Jost covers are served locally, the rest come from OpenFreeMap's Noto
+    const fonts = style.metadata['urbanstats:jost_fonts']
+    const transformRequest = (url, resourceType) => {
+        const match = resourceType === 'Glyphs' && /\/map\/fonts\/([^/]+)\/(\d+-\d+)\.pbf$/.exec(url)
+        const font = match ? fonts[decodeURIComponent(match[1])] : undefined
+        if (match && font && !font.ranges.includes(parseInt(match[2]))) {
+            return { url: `https://tiles.openfreemap.org/fonts/${encodeURIComponent(font.fallback)}/${match[2]}.pbf` }
+        }
+        return { url }
+    }
+    const map = new maplibregl.Map({ container: 'map', style: withTiles(select.value), transformRequest, center: [151.1, -33.7], zoom: 9, hash: true })
+    map.addControl(new maplibregl.NavigationControl())
+    const update = () => {
+        params.set('tiles', select.value)
+        params.set('dashed', dashed.checked ? '1' : '0')
+        history.replaceState(null, '', `?${params}${location.hash}`)
+        map.setStyle(withTiles(select.value))
+    }
+    select.addEventListener('change', update)
+    dashed.addEventListener('change', update)
+    const popup = new maplibregl.Popup({ closeButton: false, closeOnClick: false })
+    map.on('mousemove', 'transit-lines', e => {
+        const html = e.features.map(({ properties: p }) => `${p.kind} <span style="color:${p.color}">■</span> ${p.color}`)
+        popup.setLngLat(e.lngLat).setHTML([...new Set(html)].join('<br>')).addTo(map)
+    })
+    map.on('mouseleave', 'transit-lines', () => popup.remove())
+})
+</script>
+</body>
+</html>
