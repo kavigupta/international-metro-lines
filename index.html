@@ -16,8 +16,8 @@ html, body, #map { margin: 0; height: 100%; }
 <div id="controls">
 <select id="tiles">
     <option value="metro">Metro only, as on the site now</option>
-    <option value="commuter">Metro + commuter</option>
-    <option value="regional">Metro + commuter + regional</option>
+    <option value="commuter">Metro + commuter (build A)</option>
+    <option value="regional">Metro + commuter + regional (build A)</option>
 </select>
 <label><input type="checkbox" id="dashed"> Dashes instead of side by side</label>
 </div>
@@ -30,6 +30,8 @@ const abs = url => new URL(url, location.href).href.replace(/%7B/g, '{').replace
 fetch('style.json').then(r => r.json()).then(style => {
     style.glyphs = abs(style.glyphs)
     style.sprite = style.sprite.map(s => ({ ...s, url: abs(s.url) }))
+    // bundles drawn over each other are drawn one whole bundle at a time
+    style.layers = style.layers.map(l => l.source === 'transit' ? { ...l, layout: { ...l.layout, 'line-sort-key': ['coalesce', ['get', 'z'], 0] } } : l)
     const select = document.getElementById('tiles')
     const params = new URLSearchParams(location.search)
     select.value = params.get('tiles') ?? 'regional'
@@ -38,21 +40,24 @@ fetch('style.json').then(r => r.json()).then(style => {
     dashed.checked = params.get('dashed') === '1'
     const dashLength = 4
     const maxLines = 18
+    // a tapering edge is pieces at different offsets, and whole for dashes
+    const sideBySideLayers = layer => layer.source === 'transit' ? [{ ...layer, filter: ['!=', ['get', 'draw'], 'dashes'] }] : [layer]
     // dasharray can't come from feature properties, so line i of n gets its own layer
     const dashedLayers = layer => {
-        const unshifted = { ...layer, paint: { ...layer.paint, 'line-offset': 0 } }
+        const notPieces = ['!=', ['get', 'draw'], 'offsets']
+        const unshifted = { ...layer, filter: notPieces, paint: { ...layer.paint, 'line-offset': 0 } }
         if (layer.id === 'transit-lines-casing') return [unshifted]
         if (layer.id !== 'transit-lines') return [layer]
         const result = [
             { ...unshifted, paint: { ...unshifted.paint, 'line-opacity': 0 } },
-            { ...unshifted, id: 'transit-lines-single', filter: ['<=', ['get', 'n'], 1] },
+            { ...unshifted, id: 'transit-lines-single', filter: ['all', notPieces, ['<=', ['get', 'n'], 1]] },
         ]
         for (let n = 2; n <= maxLines; n++) {
             for (let i = 0; i < n; i++) {
                 result.push({
                     ...unshifted,
                     id: `transit-lines-${n}-${i}`,
-                    filter: ['all', ['==', ['get', 'n'], n], ['==', ['get', 'i'], i]],
+                    filter: ['all', notPieces, ['==', ['get', 'n'], n], ['==', ['get', 'i'], i]],
                     layout: { ...unshifted.layout, 'line-cap': 'butt' },
                     paint: { ...unshifted.paint, 'line-dasharray': [0, i * dashLength, dashLength, (n - 1 - i) * dashLength] },
                 })
@@ -60,11 +65,22 @@ fetch('style.json').then(r => r.json()).then(style => {
         }
         return result
     }
-    const withTiles = name => ({
-        ...style,
-        sources: { ...style.sources, transit: { ...style.sources.transit, url: `pmtiles://${abs(`map/${name}.pmtiles`)}` } },
-        layers: dashed.checked ? style.layers.flatMap(dashedLayers) : style.layers,
-    })
+    // GitHub won't take a file over 100 MB, so zoom 14 is a file of its own
+    const splitZoom = 14
+    const bySplitZoom = layer => layer.source !== 'transit' ? [layer] : [
+        { ...layer, maxzoom: Math.min(layer.maxzoom ?? 24, splitZoom) },
+        { ...layer, id: `${layer.id}-z${splitZoom}`, source: `transit-z${splitZoom}`, minzoom: Math.max(layer.minzoom ?? 0, splitZoom) },
+    ]
+    const withTiles = name => {
+        const layers = style.layers.flatMap(dashed.checked ? dashedLayers : sideBySideLayers)
+        const source = file => ({ ...style.sources.transit, url: `pmtiles://${abs(`map/${file}.pmtiles`)}` })
+        if (name === 'metro') return { ...style, sources: { ...style.sources, transit: source(name) }, layers }
+        return {
+            ...style,
+            sources: { ...style.sources, transit: source(name), [`transit-z${splitZoom}`]: source(`${name}-z${splitZoom}`) },
+            layers: layers.flatMap(bySplitZoom),
+        }
+    }
     // as map-style.ts does: only the ranges Jost covers are served locally, the rest come from OpenFreeMap's Noto
     const fonts = style.metadata['urbanstats:jost_fonts']
     const transformRequest = (url, resourceType) => {
