@@ -28,6 +28,8 @@ html, body, #map { margin: 0; height: 100%; }
     <option value="regionalE">Metro + commuter + regional (build E)</option>
     <option value="commuterF">Metro + commuter (build F)</option>
     <option value="regionalF">Metro + commuter + regional (build F)</option>
+    <option value="commuterG">Metro + commuter (build G)</option>
+    <option value="regionalG">Metro + commuter + regional (build G)</option>
 </select>
 <label><input type="checkbox" id="dashed"> Dashes instead of side by side</label>
 </div>
@@ -44,8 +46,8 @@ fetch('style.json').then(r => r.json()).then(style => {
     style.layers = style.layers.map(l => l.source === 'transit' ? { ...l, layout: { ...l.layout, 'line-sort-key': ['coalesce', ['get', 'z'], 0] } } : l)
     const select = document.getElementById('tiles')
     const params = new URLSearchParams(location.search)
-    select.value = params.get('tiles') ?? 'regionalF'
-    if (!select.value) select.value = 'regionalF'
+    select.value = params.get('tiles') ?? 'regionalG'
+    if (!select.value) select.value = 'regionalG'
     const dashed = document.getElementById('dashed')
     dashed.checked = params.get('dashed') === '1'
     const dashLength = 4
